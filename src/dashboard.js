@@ -174,7 +174,9 @@ function trendSeries(report, history) {
     .filter((h) => typeof h.ratio === 'number' && Date.parse(h.at) >= cutoff)
     .map((h) => ({ t: Date.parse(h.at), ratio: h.ratio }));
   if (report.ratio != null) rows.push({ t: Date.now(), ratio: report.ratio });
-  if (rows.length < 2) return null;
+  // 점 2개(기록 1건 + 현재)로는 추세선을 긋지 않는다. 직전 샘플 하나와 이어봐야
+  // 방향처럼 보일 뿐이라 카드는 "기록 축적 중"으로 남긴다.
+  if (rows.length < 3) return null;
 
   const first = rows[0];
   const last = rows[rows.length - 1];
