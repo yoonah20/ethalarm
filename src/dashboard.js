@@ -67,6 +67,7 @@ const fmt = {
       : `$${new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 2 }).format(n)}`,
   pct: (n) => (n == null ? '—' : `${n.toFixed(1)}%`),
   pp: (n) => (n == null ? '—' : `${n >= 0 ? '+' : ''}${n.toFixed(2)}%p`),
+  pp2: (n) => (n == null ? '—' : `${n >= 0 ? '+' : ''}${n.toFixed(1)}%`),
   qty: (n) => (n == null ? '—' : n.toLocaleString('en-US')),
   krwEok: (n) => (n == null || n <= 0 ? '—' : `${(n / 1e8).toFixed(1)}억 원`),
 };
@@ -130,6 +131,115 @@ function renderVuMeter(report) {
       </g>
       <circle cx="${VU.cx}" cy="${VU.cy}" r="11" fill="#241F1B" stroke="#4A3F33" stroke-width="2"/>
     </svg>`;
+}
+
+// ── 요약 스트립 (history.json만 사용, 새 API 호출 없음) ─────────
+const fallbackCard = (label, text) => `<div class="strip" style="--edge:${PALETTE.silkDim}">
+        <div class="strip-label legend">${esc(label)}</div>
+        <div class="strip-value mono">—</div>
+        <div class="strip-sub">${esc(text)}</div>
+      </div>`;
+
+function sparklineSvg(points, color) {
+  const w = 150;
+  const h = 38;
+  const pad = 3;
+  const min = Math.min(...points);
+  const max = Math.max(...points);
+  const span = max - min;
+  const step = (w - 2 * pad) / (points.length - 1);
+  const coords = points
+    .map((v, i) => {
+      const x = pad + i * step;
+      const y = span === 0 ? h / 2 : h - pad - ((v - min) / span) * (h - 2 * pad);
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(' ');
+  return `<svg viewBox="0 0 ${w} ${h}" class="spark" preserveAspectRatio="none" aria-hidden="true"><polyline points="${coords}" fill="none" stroke="${color}" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/></svg>`;
+}
+
+// 1. 30일 추세 — 비율 히스토리 스파크라인 + 시작값 대비 변화율
+function renderTrendCard(report, history) {
+  const cutoff = Date.now() - 30 * 86_400_000;
+  const points = history
+    .filter((h) => typeof h.ratio === 'number' && Date.parse(h.at) >= cutoff)
+    .map((h) => h.ratio);
+  if (report.ratio != null) points.push(report.ratio);
+  if (points.length < 2) return fallbackCard('30D Trend', '기록 축적 중');
+
+  const first = points[0];
+  const last = points[points.length - 1];
+  const changePct = ((last - first) / first) * 100;
+  const color =
+    changePct > 0 ? PALETTE.sage : changePct < 0 ? PALETTE.oxblood : PALETTE.silkDim;
+  return `<div class="strip" style="--edge:${color}">
+        <div class="strip-label legend">30D Trend</div>
+        <div class="strip-value mono" style="color:${color}">${fmt.pp2(changePct)}</div>
+        ${sparklineSvg(points, color)}
+        <div class="strip-sub">${first.toFixed(5)} → ${last.toFixed(5)} · 표본 ${points.length}건</div>
+      </div>`;
+}
+
+// 2. 다음 경계까지 거리 — 가장 가까운 존 경계까지의 % + 근접도 바 (5% 이내 amber)
+function renderBoundaryCard(report) {
+  if (report.ratio == null) return fallbackCard('Next Boundary', '가격 데이터 없음');
+  const bounds = [
+    { name: 'CAPITULATION', value: report.zones.capitulation },
+    { name: 'BREAKDOWN', value: report.zones.breakdown },
+    { name: 'REVIVAL', value: report.zones.revival },
+  ];
+  const nearest = bounds.reduce((a, b) =>
+    Math.abs(report.ratio - b.value) < Math.abs(report.ratio - a.value) ? b : a,
+  );
+  const distPct = (Math.abs(report.ratio - nearest.value) / report.ratio) * 100;
+  const near = distPct <= 5;
+  const barColor = near ? PALETTE.amber : PALETTE.silkDim;
+  // 근접도: 경계에서 20% 이상 떨어지면 0, 경계선상이면 100
+  const fillPct = Math.max(0, Math.min(1, 1 - distPct / 20)) * 100;
+  const direction =
+    nearest.value > report.ratio ? '위로' : nearest.value < report.ratio ? '아래로' : '경계선상';
+  return `<div class="strip" style="--edge:${barColor}">
+        <div class="strip-label legend">Next Boundary</div>
+        <div class="strip-value mono"${near ? ` style="color:${PALETTE.amber}"` : ''}>${distPct.toFixed(1)}%</div>
+        <div class="prox-bar"><span style="width:${fillPct.toFixed(0)}%;background:${barColor}"></span></div>
+        <div class="strip-sub">${esc(nearest.name)} 경계 ${nearest.value.toFixed(5)}까지 (${direction})</div>
+      </div>`;
+}
+
+// 3. 현재 존 체류 일수 — history를 뒤에서부터 훑어 존 변경 시점을 찾는다
+function renderDurationCard(report, history) {
+  const zoned = history.filter((h) => h.zone && h.at);
+  if (zoned.length === 0) return fallbackCard('Zone Duration', '기록 축적 중');
+
+  const currentZone = report.zone ?? zoned[zoned.length - 1].zone;
+  let i = zoned.length - 1;
+  if (zoned[i].zone !== currentZone) {
+    // 존이 방금 바뀌었고 아직 스냅샷 전 — 오늘 진입으로 본다
+    return `<div class="strip" style="--edge:${ZONE_COLOR[ZONE_META[currentZone].color]}">
+        <div class="strip-label legend">Zone Duration</div>
+        <div class="strip-value mono">1일</div>
+        <div class="strip-sub">${esc(currentZone)} 오늘 진입 · 직전 존 ${esc(zoned[i].zone)}</div>
+      </div>`;
+  }
+  while (i > 0 && zoned[i - 1].zone === currentZone) i -= 1;
+  const prevZone = i > 0 ? zoned[i - 1].zone : null;
+  const entered = Date.parse(zoned[i].at);
+  const days = Math.max(1, Math.floor((Date.now() - entered) / 86_400_000) + 1);
+  return `<div class="strip" style="--edge:${ZONE_COLOR[ZONE_META[currentZone].color]}">
+        <div class="strip-label legend">Zone Duration</div>
+        <div class="strip-value mono">${days}일</div>
+        <div class="strip-sub">${esc(currentZone)} 체류 중 · 직전 존 ${prevZone ? esc(prevZone) : '기록 없음'}</div>
+      </div>`;
+}
+
+function renderSummary(report, history) {
+  return `<section aria-label="요약 스트립">
+      <div class="strips">
+        ${renderTrendCard(report, history)}
+        ${renderBoundaryCard(report)}
+        ${renderDurationCard(report, history)}
+      </div>
+    </section>`;
 }
 
 function renderFailures(failures) {
@@ -312,7 +422,7 @@ function renderLinks() {
   return `<footer class="links" aria-label="외부 링크">${btns}</footer>`;
 }
 
-export function renderDashboard(report) {
+export function renderDashboard(report, history = []) {
   return `<!doctype html>
 <html lang="ko">
 <head>
@@ -432,6 +542,12 @@ section { margin-bottom: 26px; }
 }
 .strip-value { font-size: 24px; font-weight: 600; margin: 4px 0 2px; }
 .strip-sub { font-size: 12.5px; color: var(--silk-dim); }
+.spark { width: 100%; height: 38px; display: block; margin: 6px 0 4px; }
+.prox-bar {
+  height: 6px; border-radius: 3px; overflow: hidden;
+  background: rgba(138,129,117,.25); margin: 10px 0 8px;
+}
+.prox-bar span { display: block; height: 100%; border-radius: 3px; }
 .verdict {
   background: var(--panel-2); border: 1px solid #4B4137;
   border-left: 4px solid var(--edge); border-radius: 6px; padding: 16px 18px;
@@ -482,6 +598,7 @@ tfoot td { border-bottom: none; border-top: 1px solid #4B4137; font-weight: 600;
     <div class="legend">Ratio Rebalancing Monitor · Model EB-2026</div>
   </header>
   ${renderFailures(report.failures)}
+  ${renderSummary(report, history)}
   <section class="meter-row" aria-label="VU 미터와 존 판정">
     <div class="vu-wrap">${renderVuMeter(report)}</div>
     ${renderReadout(report)}

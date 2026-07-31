@@ -76,8 +76,8 @@ app.disable('x-powered-by');
 
 app.get('/', async (_req, res) => {
   try {
-    const report = await getReport();
-    res.type('html').send(renderDashboard(report));
+    const [report, history] = await Promise.all([getReport(), loadHistory()]);
+    res.type('html').send(renderDashboard(report, history));
   } catch (err) {
     console.error('[dashboard] 렌더링 실패:', err);
     res.status(500).type('text/plain').send(`dashboard error: ${err?.message ?? err}`);
