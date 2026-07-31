@@ -4,7 +4,14 @@
 // 왼쪽(낮은 비율)에 레드존을 인쇄한다. 버그가 아니다. 되돌리지 말 것.
 
 import { config, ZONE_META, ZONE_ORDER } from './config.js';
-import { boundaryCopy, durationCopy, trendCopy } from './copy.js';
+import {
+  DEFINITIONS,
+  boundaryCopy,
+  durationCopy,
+  fundamentalsCopy,
+  trendCopy,
+  triggerChecklist,
+} from './copy.js';
 
 const PALETTE = {
   panel: '#241F1B',
@@ -384,6 +391,35 @@ function renderVerdict(report) {
       <h2 class="legend section-title">Fundamental Verdict</h2>
       <div class="verdict-word">${esc(f.verdict)} <span class="mono verdict-score">score ${sign}</span></div>
       <ul class="reasons">${items || '<li>판정에 사용할 수 있는 데이터가 없습니다.</li>'}</ul>
+      ${noteHtml(fundamentalsCopy(f.verdict))}
+    </section>`;
+}
+
+// ── 3단계 설명 레이어 ───────────────────────────────────────────
+// 2단계(정의)는 기본 접힘을 유지한다. 매번 읽을 내용이 아니다.
+// 3단계(체크리스트)는 존이 위험 구간일 때만 기본 펼침으로 나온다.
+function renderExplainLayers(report) {
+  const defs = DEFINITIONS.map(
+    (d) => `<div class="def">
+          <dt>${esc(d.term)}</dt>
+          <dd>${esc(d.desc)}</dd>
+        </div>`,
+  ).join('');
+
+  const checklist = triggerChecklist(report.zone);
+  const checklistHtml = checklist
+    ? `<details class="layer layer-3"${checklist.defaultOpen ? ' open' : ''}>
+        <summary><span class="layer-tag legend">Step 3</span>${esc(checklist.title)}</summary>
+        <ol class="checklist">${checklist.items.map((i) => `<li>${esc(i)}</li>`).join('')}</ol>
+      </details>`
+    : '';
+
+  return `<section class="layers" aria-label="설명 레이어">
+      <details class="layer layer-2">
+        <summary><span class="layer-tag legend">Step 2</span>지표 정의 — 이 숫자들이 무엇인가</summary>
+        <dl class="defs">${defs}</dl>
+      </details>
+      ${checklistHtml}
     </section>`;
 }
 
@@ -590,6 +626,40 @@ section { margin-bottom: 26px; }
 .verdict-score { font-size: 13px; color: var(--silk-dim); font-weight: 400; margin-left: 8px; }
 .reasons { margin: 10px 0 0; padding-left: 20px; font-size: 14px; }
 .reasons li { margin: 3px 0; }
+.layers { display: flex; flex-direction: column; gap: 10px; }
+.layer {
+  background: var(--panel-2); border: 1px solid #4B4137; border-radius: 6px;
+}
+.layer > summary {
+  cursor: pointer; list-style: none; padding: 13px 16px;
+  display: flex; align-items: center; gap: 10px;
+  font-size: 14px; color: var(--silk);
+}
+.layer > summary::-webkit-details-marker { display: none; }
+.layer > summary::after {
+  content: '+'; margin-left: auto;
+  font-family: 'IBM Plex Mono', monospace; color: var(--silk-dim);
+}
+.layer[open] > summary::after { content: '−'; }
+.layer > summary:focus-visible { outline: 2px solid var(--amber); outline-offset: -2px; }
+.layer-tag {
+  border: 1px solid #4B4137; border-radius: 3px;
+  padding: 2px 7px; color: var(--silk-dim); flex: none;
+}
+.layer-3 { border-left: 3px solid var(--amber); }
+.defs, .checklist { margin: 0; padding: 0 18px 16px 18px; }
+.def { padding: 10px 0; border-top: 1px solid rgba(75,65,55,.55); }
+.def dt {
+  font-family: Oswald, 'Arial Narrow', sans-serif; letter-spacing: .1em;
+  font-size: 13px; color: var(--silk); margin-bottom: 4px;
+}
+.def dd { margin: 0; font-size: 13px; color: var(--silk-dim); line-height: 1.6; }
+.checklist { padding-left: 38px; }
+.checklist li {
+  font-size: 13px; color: var(--silk-dim); line-height: 1.6;
+  padding: 5px 0; border-top: 1px solid rgba(75,65,55,.55);
+}
+.checklist li::marker { color: var(--amber); font-family: 'IBM Plex Mono', monospace; }
 .grid2 { display: grid; grid-template-columns: 1.5fr 1fr; gap: 14px; }
 .card {
   background: var(--panel-2); border: 1px solid #4B4137;
@@ -639,6 +709,7 @@ tfoot td { border-bottom: none; border-top: 1px solid #4B4137; font-weight: 600;
   </section>
   ${renderStrips(report)}
   ${renderVerdict(report)}
+  ${renderExplainLayers(report)}
   <section class="grid2" aria-label="포트폴리오와 비과세 창구">
     ${renderPortfolio(report)}
     ${renderDday(report)}
