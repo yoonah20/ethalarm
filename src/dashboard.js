@@ -4,6 +4,7 @@
 // 왼쪽(낮은 비율)에 레드존을 인쇄한다. 버그가 아니다. 되돌리지 말 것.
 
 import { config, ZONE_META, ZONE_ORDER } from './config.js';
+import { boundaryCopy, durationCopy, trendCopy } from './copy.js';
 
 const PALETTE = {
   panel: '#241F1B',
@@ -158,18 +159,34 @@ function sparklineSvg(points, color) {
   return `<svg viewBox="0 0 ${w} ${h}" class="spark" preserveAspectRatio="none" aria-hidden="true"><polyline points="${coords}" fill="none" stroke="${color}" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/></svg>`;
 }
 
-// 1. 30일 추세 — 비율 히스토리 스파크라인 + 시작값 대비 변화율
-function renderTrendCard(report, history) {
+// 30일 내 비율 기록 + 현재 비율 → 스파크라인 점, 변화율, 하루 평균 변화 속도.
+// 추세 카드와 경계 카드가 같이 쓴다 (경계 도달 추정에 속도가 필요하다).
+function trendSeries(report, history) {
   const cutoff = Date.now() - 30 * 86_400_000;
-  const points = history
+  const rows = history
     .filter((h) => typeof h.ratio === 'number' && Date.parse(h.at) >= cutoff)
-    .map((h) => h.ratio);
-  if (report.ratio != null) points.push(report.ratio);
-  if (points.length < 2) return fallbackCard('30D Trend', '기록 축적 중');
+    .map((h) => ({ t: Date.parse(h.at), ratio: h.ratio }));
+  if (report.ratio != null) rows.push({ t: Date.now(), ratio: report.ratio });
+  if (rows.length < 2) return null;
 
-  const first = points[0];
-  const last = points[points.length - 1];
-  const changePct = ((last - first) / first) * 100;
+  const first = rows[0];
+  const last = rows[rows.length - 1];
+  const spanDays = (last.t - first.t) / 86_400_000;
+  return {
+    points: rows.map((r) => r.ratio),
+    first: first.ratio,
+    last: last.ratio,
+    changePct: ((last.ratio - first.ratio) / first.ratio) * 100,
+    ratioPerDay: spanDays > 0 ? (last.ratio - first.ratio) / spanDays : null,
+  };
+}
+
+const noteHtml = (text) => (text ? `<p class="strip-note">${esc(text)}</p>` : '');
+
+// 1. 30일 추세 — 비율 히스토리 스파크라인 + 시작값 대비 변화율
+function renderTrendCard(series) {
+  if (!series) return fallbackCard('30D Trend', '기록 축적 중');
+  const { points, first, last, changePct } = series;
   const color =
     changePct > 0 ? PALETTE.sage : changePct < 0 ? PALETTE.oxblood : PALETTE.silkDim;
   return `<div class="strip" style="--edge:${color}">
@@ -177,11 +194,12 @@ function renderTrendCard(report, history) {
         <div class="strip-value mono" style="color:${color}">${fmt.pp2(changePct)}</div>
         ${sparklineSvg(points, color)}
         <div class="strip-sub">${first.toFixed(5)} → ${last.toFixed(5)} · 표본 ${points.length}건</div>
+        ${noteHtml(trendCopy(changePct))}
       </div>`;
 }
 
 // 2. 다음 경계까지 거리 — 가장 가까운 존 경계까지의 % + 근접도 바 (5% 이내 amber)
-function renderBoundaryCard(report) {
+function renderBoundaryCard(report, series) {
   if (report.ratio == null) return fallbackCard('Next Boundary', '가격 데이터 없음');
   const bounds = [
     { name: 'CAPITULATION', value: report.zones.capitulation },
@@ -203,6 +221,14 @@ function renderBoundaryCard(report) {
         <div class="strip-value mono"${near ? ` style="color:${PALETTE.amber}"` : ''}>${distPct.toFixed(1)}%</div>
         <div class="prox-bar"><span style="width:${fillPct.toFixed(0)}%;background:${barColor}"></span></div>
         <div class="strip-sub">${esc(nearest.name)} 경계 ${nearest.value.toFixed(5)}까지 (${direction})</div>
+        ${noteHtml(
+          boundaryCopy({
+            ratio: report.ratio,
+            boundaryValue: nearest.value,
+            distPct,
+            ratioPerDay: series?.ratioPerDay ?? null,
+          }),
+        )}
       </div>`;
 }
 
@@ -219,6 +245,7 @@ function renderDurationCard(report, history) {
         <div class="strip-label legend">Zone Duration</div>
         <div class="strip-value mono">1일</div>
         <div class="strip-sub">${esc(currentZone)} 오늘 진입 · 직전 존 ${esc(zoned[i].zone)}</div>
+        ${noteHtml(durationCopy(1))}
       </div>`;
   }
   while (i > 0 && zoned[i - 1].zone === currentZone) i -= 1;
@@ -229,14 +256,16 @@ function renderDurationCard(report, history) {
         <div class="strip-label legend">Zone Duration</div>
         <div class="strip-value mono">${days}일</div>
         <div class="strip-sub">${esc(currentZone)} 체류 중 · 직전 존 ${prevZone ? esc(prevZone) : '기록 없음'}</div>
+        ${noteHtml(durationCopy(days))}
       </div>`;
 }
 
 function renderSummary(report, history) {
+  const series = trendSeries(report, history);
   return `<section aria-label="요약 스트립">
       <div class="strips">
-        ${renderTrendCard(report, history)}
-        ${renderBoundaryCard(report)}
+        ${renderTrendCard(series)}
+        ${renderBoundaryCard(report, series)}
         ${renderDurationCard(report, history)}
       </div>
     </section>`;
@@ -542,6 +571,11 @@ section { margin-bottom: 26px; }
 }
 .strip-value { font-size: 24px; font-weight: 600; margin: 4px 0 2px; }
 .strip-sub { font-size: 12.5px; color: var(--silk-dim); }
+.strip-note {
+  font-size: 13px; color: var(--silk-dim); line-height: 1.6;
+  margin: 8px 0 0; padding-top: 8px;
+  border-top: 1px solid rgba(138,129,117,.22);
+}
 .spark { width: 100%; height: 38px; display: block; margin: 6px 0 4px; }
 .prox-bar {
   height: 6px; border-radius: 3px; overflow: hidden;
