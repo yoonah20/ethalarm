@@ -33,6 +33,9 @@ export const config = {
 
   taxDeadline: str('TAX_DEADLINE', '2026-12-31'),
 
+  // 설정하면 대시보드에서 수량을 고칠 때 이 토큰을 요구한다. 비우면 누구나 수정 가능.
+  editToken: str('EDIT_TOKEN', ''),
+
   telegramBotToken: str('TELEGRAM_BOT_TOKEN', ''),
   telegramChatId: str('TELEGRAM_CHAT_ID', ''),
   discordWebhookUrl: str('DISCORD_WEBHOOK_URL', ''),

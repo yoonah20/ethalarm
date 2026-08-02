@@ -77,6 +77,14 @@ const fmt = {
   pp: (n) => (n == null ? '—' : `${n >= 0 ? '+' : ''}${n.toFixed(2)}%p`),
   pp2: (n) => (n == null ? '—' : `${n >= 0 ? '+' : ''}${n.toFixed(1)}%`),
   qty: (n) => (n == null ? '—' : n.toLocaleString('en-US')),
+  // 단가는 자릿수가 자산마다 크게 달라서(BTC 6만 / TAO 200) 소수 자리를 값에 맞춘다
+  unit: (n) =>
+    n == null
+      ? '—'
+      : `$${n.toLocaleString('en-US', {
+          minimumFractionDigits: n >= 1000 ? 0 : n >= 1 ? 2 : 4,
+          maximumFractionDigits: n >= 1000 ? 0 : n >= 1 ? 2 : 4,
+        })}`,
   krwEok: (n) => (n == null || n <= 0 ? '—' : `${(n / 1e8).toFixed(1)}억 원`),
 };
 
@@ -425,19 +433,55 @@ function renderExplainLayers(report) {
     </section>`;
 }
 
-function renderPortfolio(report) {
+const NOTICE = {
+  1: ['ok', '수량을 저장했습니다.'],
+  invalid: ['bad', '수량이 올바르지 않아 저장하지 않았습니다. 0 이상의 숫자를 넣어주세요.'],
+  forbidden: ['bad', '수정 토큰이 올바르지 않아 저장하지 않았습니다.'],
+};
+
+// 수량은 폼으로 직접 고칠 수 있다. 값은 DATA_DIR/holdings.json에 저장되고
+// 환경변수 HOLD_* 는 파일이 없을 때의 기본값으로만 쓰인다.
+function renderPortfolio(report, notice) {
   const p = report.portfolio;
+  const holdings = report.holdings ?? {};
+  const note = NOTICE[notice];
+  const noticeHtml = note
+    ? `<p class="save-notice ${note[0]}">${esc(note[1])}</p>`
+    : '';
+
   if (!p) {
+    // 가격이 없어도 수량은 고칠 수 있어야 한다.
+    const inputs = Object.entries(holdings)
+      .map(
+        ([asset, qty]) => `<tr>
+          <td>${esc(asset)}</td>
+          <td class="num"><input class="qty mono" type="number" name="${esc(asset)}" value="${esc(qty)}" step="any" min="0" inputmode="decimal" aria-label="${esc(asset)} 수량"></td>
+          <td class="mono num">—</td>
+          <td class="mono num">—</td>
+          <td class="mono num">—</td>
+        </tr>`,
+      )
+      .join('');
     return `<div class="card">
         <h2 class="legend section-title">Portfolio</h2>
-        <p class="advice">가격 소스 실패로 평가액을 계산할 수 없습니다.</p>
+        <p class="advice">가격 소스 실패로 평가액을 계산할 수 없습니다. 수량은 저장할 수 있습니다.</p>
+        ${noticeHtml}
+        <form method="post" action="/api/holdings">
+          <div class="table-wrap"><table>
+            <thead><tr><th>자산</th><th class="num">수량</th><th class="num">단가 (USD)</th><th class="num">평가액 (USD)</th><th class="num">비중</th></tr></thead>
+            <tbody>${inputs}</tbody>
+          </table></div>
+          ${renderEditControls()}
+        </form>
       </div>`;
   }
+
   const rows = p.rows
     .map(
       (r) => `<tr>
         <td>${esc(r.asset)}</td>
-        <td class="mono num">${fmt.qty(r.qty)}</td>
+        <td class="num"><input class="qty mono" type="number" name="${esc(r.asset)}" value="${esc(r.qty)}" step="any" min="0" inputmode="decimal" aria-label="${esc(r.asset)} 수량"></td>
+        <td class="mono num">${fmt.unit(r.priceUsd)}</td>
         <td class="mono num">${fmt.usd(r.valueUsd)}</td>
         <td class="mono num">${fmt.pct(r.weightPct)}</td>
       </tr>`,
@@ -445,21 +489,37 @@ function renderPortfolio(report) {
     .join('');
   return `<div class="card">
       <h2 class="legend section-title">Portfolio</h2>
-      <table>
-        <thead>
-          <tr><th>자산</th><th class="num">수량</th><th class="num">평가액 (USD)</th><th class="num">비중</th></tr>
-        </thead>
-        <tbody>${rows}</tbody>
-        <tfoot>
-          <tr>
-            <td>합계</td>
-            <td></td>
-            <td class="mono num">${fmt.usd(p.totalUsd)}</td>
-            <td class="mono num">${fmt.krwEok(p.totalKrw)}</td>
-          </tr>
-        </tfoot>
-      </table>
+      ${noticeHtml}
+      <form method="post" action="/api/holdings">
+        <div class="table-wrap"><table>
+          <thead>
+            <tr><th>자산</th><th class="num">수량</th><th class="num">단가 (USD)</th><th class="num">평가액 (USD)</th><th class="num">비중</th></tr>
+          </thead>
+          <tbody>${rows}</tbody>
+          <tfoot>
+            <tr>
+              <td>합계</td>
+              <td></td>
+              <td></td>
+              <td class="mono num">${fmt.usd(p.totalUsd)}</td>
+              <td class="mono num">${fmt.krwEok(p.totalKrw)}</td>
+            </tr>
+          </tfoot>
+        </table></div>
+        ${renderEditControls()}
+      </form>
     </div>`;
+}
+
+function renderEditControls() {
+  const tokenField = config.editToken
+    ? `<input class="qty mono token" type="password" name="token" placeholder="수정 토큰" aria-label="수정 토큰" autocomplete="off">`
+    : '';
+  return `<div class="edit-row">
+        ${tokenField}
+        <button type="submit" class="btn btn-save">수량 저장</button>
+        <span class="hint">환경변수는 기본값이고, 여기서 고친 값이 우선합니다.</span>
+      </div>`;
 }
 
 function renderDday(report) {
@@ -489,7 +549,7 @@ function renderLinks() {
   return `<footer class="links" aria-label="외부 링크">${btns}</footer>`;
 }
 
-export function renderDashboard(report, history = []) {
+export function renderDashboard(report, history = [], { notice } = {}) {
   return `<!doctype html>
 <html lang="ko">
 <head>
@@ -676,6 +736,34 @@ th {
 td { padding: 7px 8px; border-bottom: 1px solid rgba(75,65,55,.5); }
 tfoot td { border-bottom: none; border-top: 1px solid #4B4137; font-weight: 600; }
 .num { text-align: right; }
+.table-wrap { overflow-x: auto; }
+.qty {
+  width: 92px; padding: 5px 8px; text-align: right;
+  background: var(--panel); color: var(--silk);
+  border: 1px solid #4B4137; border-radius: 3px;
+  font-size: 13px; font-family: 'IBM Plex Mono', monospace;
+}
+.qty:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
+.qty.token { width: 128px; text-align: left; }
+.edit-row {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 10px;
+  margin-top: 12px; padding-top: 12px; border-top: 1px solid #4B4137;
+}
+.btn-save {
+  cursor: pointer; font-family: Oswald, 'Arial Narrow', sans-serif;
+  text-transform: uppercase; letter-spacing: .14em; font-size: 12px;
+  color: var(--silk); background: var(--panel-3);
+  border: 1px solid #4B4137; border-radius: 4px; padding: 8px 14px;
+  box-shadow: inset 0 1px 0 rgba(220,211,192,.1), 0 2px 3px rgba(0,0,0,.35);
+}
+.btn-save:hover { border-color: var(--silk-dim); }
+.edit-row .hint { margin: 0; flex: 1 1 200px; }
+.save-notice {
+  margin: 0 0 12px; padding: 8px 12px; border-radius: 4px;
+  font-size: 13px; border-left: 3px solid;
+}
+.save-notice.ok { border-color: var(--sage); color: var(--sage); background: rgba(124,150,112,.1); }
+.save-notice.bad { border-color: var(--oxblood); color: var(--amber); background: rgba(168,65,44,.12); }
 .dday { text-align: center; display: flex; flex-direction: column; justify-content: center; }
 .dday-num { font-size: 44px; font-weight: 600; color: var(--amber); }
 .dday-date { color: var(--silk-dim); margin-top: 2px; }
@@ -713,7 +801,7 @@ tfoot td { border-bottom: none; border-top: 1px solid #4B4137; font-weight: 600;
   ${renderVerdict(report)}
   ${renderExplainLayers(report)}
   <section class="grid2" aria-label="포트폴리오와 비과세 창구">
-    ${renderPortfolio(report)}
+    ${renderPortfolio(report, notice)}
     ${renderDday(report)}
   </section>
   ${renderLinks()}
