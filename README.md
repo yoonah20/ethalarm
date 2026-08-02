@@ -33,8 +33,21 @@ npm start                  # 서버 + cron 시작
 - `GET /` 대시보드
 - `GET /api/status` 현재 리포트 JSON
 - `GET /api/history` 누적 기록
+- `POST /api/holdings` 보유 수량 저장 (대시보드 폼에서 사용)
 - `POST /api/refresh` 캐시 무시하고 즉시 갱신
 - `GET /healthz` 헬스체크
+
+### 보유 수량 수정
+
+대시보드 Portfolio 표에서 수량을 직접 고치고 "수량 저장"을 누르면 된다.
+값은 `DATA_DIR/holdings.json`에 저장되므로 **볼륨이 마운트돼 있어야 재배포 후에도
+남는다.** `HOLD_*` 환경변수는 이 파일이 없을 때의 초기값으로만 쓰인다.
+
+저장해도 시세를 다시 받지 않는다 — 캐시된 가격으로 평가액만 다시 계산하므로
+CoinGecko 레이트리밋에 영향이 없다.
+
+공개 URL로 띄웠다면 `EDIT_TOKEN`을 설정하는 걸 권장한다. 설정하면 저장할 때
+토큰 입력란이 표시되고, 값이 맞아야 저장된다.
 
 ## Railway 배포
 
@@ -66,7 +79,8 @@ npm start                  # 서버 + cron 시작
 | `ZONE_REVIVAL` | `0.035` | REVIVAL 경계 |
 | `ZONE_BREAKDOWN` | `0.025` | BREAKDOWN 경계 |
 | `ZONE_CAPITULATION` | `0.022` | CAPITULATION 경계 |
-| `HOLD_BTC` / `HOLD_ETH` / `HOLD_AAVE` / `HOLD_TAO` | `10` / `200` / `200` / `50` | 보유 수량 |
+| `HOLD_BTC` / `HOLD_ETH` / `HOLD_AAVE` / `HOLD_TAO` | `10` / `200` / `200` / `50` | 보유 수량 초기값 (대시보드에서 고치면 그 값이 우선) |
+| `EDIT_TOKEN` | — | 설정하면 대시보드 수량 수정 시 토큰 요구 |
 | `TAX_DEADLINE` | `2026-12-31` | 비과세 창구 마감일 |
 | `DATA_DIR` | `./data` | 기록 저장 경로 (Railway에선 `/data`) |
 | `PORT` | `3000` | 서버 포트 |

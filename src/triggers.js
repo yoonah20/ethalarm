@@ -94,7 +94,12 @@ export function taxDday(now = new Date()) {
   return Math.ceil((deadline.getTime() - now.getTime()) / msPerDay);
 }
 
-export function buildReport(sources, prevSnapshot = null, now = new Date()) {
+export function buildReport(
+  sources,
+  prevSnapshot = null,
+  now = new Date(),
+  holdings = config.holdings,
+) {
   const { prices } = sources;
   const ratio = prices?.ok ? prices.data.ethBtcRatio : null;
   const zone = classifyZone(ratio);
@@ -113,7 +118,8 @@ export function buildReport(sources, prevSnapshot = null, now = new Date()) {
     fees: sources.fees?.ok ? sources.fees.data : null,
     stables: sources.stables?.ok ? sources.stables.data : null,
     fundamentals: assessFundamentals(sources, prevSnapshot),
-    portfolio: computePortfolio(prices),
+    holdings,
+    portfolio: computePortfolio(prices, holdings),
     taxDday: taxDday(now),
     taxDeadline: config.taxDeadline,
     failures,

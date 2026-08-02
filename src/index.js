@@ -5,8 +5,9 @@ import express from 'express';
 import cron from 'node-cron';
 import { config } from './config.js';
 import { fetchAllSources } from './sources.js';
-import { buildReport, toSnapshot } from './triggers.js';
+import { buildReport, computePortfolio, toSnapshot } from './triggers.js';
 import { lastSnapshot, loadHistory, appendSnapshot } from './store.js';
+import { loadHoldings, parseHoldings, saveHoldings } from './holdings.js';
 import { composeMessage, sendNotifications } from './notify.js';
 import { renderDashboard } from './dashboard.js';
 
@@ -16,9 +17,9 @@ let cache = null; // { report, fetchedAt }
 let inFlight = null; // 동시 요청이 외부 API를 중복 호출하지 않게 잠근다
 
 async function generateReport() {
-  const prev = await lastSnapshot();
+  const [prev, holdings] = await Promise.all([lastSnapshot(), loadHoldings()]);
   const sources = await fetchAllSources();
-  return buildReport(sources, prev);
+  return buildReport(sources, prev, new Date(), holdings);
 }
 
 function getReport({ force = false } = {}) {
@@ -73,11 +74,12 @@ if (process.argv.includes('--once')) {
 // ── 서버 ────────────────────────────────────────────────────────
 const app = express();
 app.disable('x-powered-by');
+app.use(express.urlencoded({ extended: false }));
 
-app.get('/', async (_req, res) => {
+app.get('/', async (req, res) => {
   try {
     const [report, history] = await Promise.all([getReport(), loadHistory()]);
-    res.type('html').send(renderDashboard(report, history));
+    res.type('html').send(renderDashboard(report, history, { notice: req.query.saved }));
   } catch (err) {
     console.error('[dashboard] 렌더링 실패:', err);
     res.status(500).type('text/plain').send(`dashboard error: ${err?.message ?? err}`);
@@ -94,6 +96,46 @@ app.get('/api/status', async (_req, res) => {
 
 app.get('/api/history', async (_req, res) => {
   res.json(await loadHistory());
+});
+
+// 보유 수량 수정. 시세를 다시 받지 않고 캐시된 가격으로 평가액만 다시 계산한다
+// (CoinGecko 레이트리밋 보호). 저장 자체는 DATA_DIR/holdings.json.
+app.post('/api/holdings', async (req, res) => {
+  const wantsJson = req.get('accept')?.includes('application/json');
+  const fail = (status, message) => {
+    if (wantsJson) return res.status(status).json({ error: message });
+    return res.redirect(303, `/?saved=${status === 403 ? 'forbidden' : 'invalid'}`);
+  };
+
+  if (config.editToken && req.body?.token !== config.editToken) {
+    return fail(403, '수정 토큰이 올바르지 않습니다');
+  }
+
+  let next;
+  try {
+    next = parseHoldings(req.body);
+  } catch (err) {
+    return fail(400, err?.message ?? '입력이 올바르지 않습니다');
+  }
+
+  try {
+    await saveHoldings(next);
+  } catch (err) {
+    console.error('[holdings] 저장 실패:', err?.message ?? err);
+    return fail(500, '저장에 실패했습니다 (볼륨 마운트를 확인하세요)');
+  }
+
+  if (cache?.report) {
+    cache.report.holdings = next;
+    cache.report.portfolio = computePortfolio(
+      cache.report.prices ? { ok: true, data: cache.report.prices } : { ok: false },
+      next,
+    );
+  }
+  console.log('[holdings] 수량 갱신:', JSON.stringify(next));
+
+  if (wantsJson) return res.json({ ok: true, holdings: next });
+  return res.redirect(303, '/?saved=1');
 });
 
 app.post('/api/refresh', async (_req, res) => {
