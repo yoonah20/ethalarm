@@ -7,6 +7,28 @@ import { config } from './config.js';
 const MAX_ENTRIES = 400;
 
 const historyPath = () => path.join(config.dataDir, 'history.json');
+const lastPricesPath = () => path.join(config.dataDir, 'last-prices.json');
+
+// 마지막으로 성공한 시세. CoinGecko가 429를 뱉을 때 화면을 채우는 용도로만 쓰고,
+// 존 판정과 알림 발송에는 절대 쓰지 않는다 (오래된 값으로 트리거가 울리면 안 된다).
+export async function loadLastPrices() {
+  try {
+    const parsed = JSON.parse(await readFile(lastPricesPath(), 'utf8'));
+    if (!parsed?.at || !parsed?.data?.ethBtcRatio) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveLastPrices(data, at = new Date().toISOString()) {
+  try {
+    await mkdir(config.dataDir, { recursive: true });
+    await writeFile(lastPricesPath(), JSON.stringify({ at, data }, null, 2));
+  } catch (err) {
+    console.error('[store] last-prices.json 저장 실패:', err?.message ?? err);
+  }
+}
 
 export async function loadHistory() {
   try {

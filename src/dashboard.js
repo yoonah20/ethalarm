@@ -288,7 +288,19 @@ function renderSummary(report, history) {
     </section>`;
 }
 
-function renderFailures(failures) {
+// 마지막 성공 시세의 나이를 사람이 읽는 문구로
+function staleAge(report) {
+  const ms = report.pricesAgeMs;
+  if (!report.pricesStale || !Number.isFinite(ms)) return null;
+  const mins = Math.max(1, Math.round(ms / 60_000));
+  if (mins < 60) return `${mins}분 전 시세`;
+  const hours = Math.floor(mins / 60);
+  const rest = mins % 60;
+  return rest === 0 ? `${hours}시간 전 시세` : `${hours}시간 ${rest}분 전 시세`;
+}
+
+function renderFailures(report) {
+  const failures = report.failures;
   if (!failures?.length) return '';
   const SOURCE_LABEL = {
     prices: 'CoinGecko 가격',
@@ -298,10 +310,14 @@ function renderFailures(failures) {
   const items = failures
     .map((f) => `<li><strong>${esc(SOURCE_LABEL[f.name] ?? f.name)}</strong> — ${esc(f.error)}</li>`)
     .join('');
+  const age = staleAge(report);
+  const tail = age
+    ? `<p><strong class="stale-strong">${esc(age)}</strong>로 화면을 채웠습니다. 존 판정과 알림은 이 값으로 하지 않습니다 — 시세가 복구되면 자동으로 갱신됩니다.</p>`
+    : '<p>실패한 소스를 제외한 나머지 데이터로 리포트를 생성했습니다.</p>';
   return `<div class="failures" role="alert">
       <span class="legend">Signal Loss</span>
       <ul>${items}</ul>
-      <p>실패한 소스를 제외한 나머지 데이터로 리포트를 생성했습니다.</p>
+      ${tail}
     </div>`;
 }
 
@@ -328,11 +344,16 @@ function renderReadout(report) {
   const advice = report.zoneMeta
     ? `<p class="advice">${esc(report.zoneMeta.advice)}</p>`
     : '<p class="advice">가격 소스 실패로 존 판정을 할 수 없습니다.</p>';
+  const age = staleAge(report);
+  const staleBadge = age
+    ? `<div class="stale-badge legend">⚠ ${esc(age)} · 갱신 대기 중</div>`
+    : '';
 
   return `<div class="readout">
       <div class="legend">Zone Selector</div>
       <div class="zone-list">${renderZoneList(report)}</div>
-      <div class="ratio-big mono">${fmt.ratio(report.ratio)}</div>
+      <div class="ratio-big mono${age ? ' stale' : ''}">${fmt.ratio(report.ratio)}</div>
+      ${staleBadge}
       ${priceRows}
       ${advice}
       <div class="updated legend">Last Update · <span class="mono">${esc(updated)}</span></div>
@@ -657,6 +678,9 @@ a:focus-visible, button:focus-visible {
 }
 .zone-kr { font-size: 13px; }
 .ratio-big { font-size: 38px; font-weight: 600; letter-spacing: .04em; margin-top: 6px; }
+.ratio-big.stale { color: var(--silk-dim); }
+.stale-badge { color: var(--amber); letter-spacing: .14em; margin: 2px 0 4px; }
+.stale-strong { color: var(--amber); }
 .price-row { color: var(--silk-dim); font-size: 14px; }
 .advice { margin: 4px 0 0; font-size: 14px; color: var(--silk); }
 .updated { margin-top: 6px; }
@@ -791,7 +815,7 @@ tfoot td { border-bottom: none; border-top: 1px solid #4B4137; font-weight: 600;
     <div class="brand">ETHALARM</div>
     <div class="legend">Ratio Rebalancing Monitor · Model EB-2026</div>
   </header>
-  ${renderFailures(report.failures)}
+  ${renderFailures(report)}
   ${renderSummary(report, history)}
   <section class="meter-row" aria-label="VU 미터와 존 판정">
     <div class="vu-wrap">${renderVuMeter(report)}</div>

@@ -8,7 +8,45 @@ const COINGECKO_URL =
 
 const FEE_CHAINS = ['ethereum', 'arbitrum', 'base', 'optimism'];
 
-async function fetchJson(url) {
+// 재시도 대상 상태코드. 429는 CoinGecko 무료 티어에서 흔하고, 공유 클라우드 IP
+// (Railway 등)에서는 우리 호출량과 무관하게도 걸린다.
+const RETRYABLE = new Set([408, 425, 429, 500, 502, 503, 504]);
+const MAX_ATTEMPTS = 3;
+const BASE_BACKOFF_MS = 600;
+// 대시보드 요청을 오래 붙잡지 않도록 Retry-After를 그대로 따르지 않고 상한을 둔다.
+// 더 긴 대기는 cron 쪽 재시도(runCheck)가 맡는다.
+const MAX_RETRY_WAIT_MS = 5_000;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const jitterBackoff = (attempt) =>
+  BASE_BACKOFF_MS * 2 ** (attempt - 1) + Math.floor(Math.random() * 250);
+
+function waitFor(retryAfter, attempt) {
+  if (retryAfter) {
+    const secs = Number(retryAfter);
+    if (Number.isFinite(secs) && secs > 0) return Math.min(secs * 1000, MAX_RETRY_WAIT_MS);
+    const when = Date.parse(retryAfter);
+    if (Number.isFinite(when)) {
+      return Math.min(Math.max(when - Date.now(), 0), MAX_RETRY_WAIT_MS);
+    }
+  }
+  return jitterBackoff(attempt);
+}
+
+function describe(url, status) {
+  let host = url;
+  try {
+    host = new URL(url).host;
+  } catch {
+    // URL 파싱 실패하면 원문을 그대로 쓴다
+  }
+  return status === 429
+    ? `HTTP 429 — ${host} 레이트리밋 (무료 티어 한도)`
+    : `HTTP ${status} — ${host}`;
+}
+
+async function attemptJson(url) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
@@ -16,11 +54,35 @@ async function fetchJson(url) {
       signal: controller.signal,
       headers: { accept: 'application/json' },
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status} — ${url}`);
-    return await res.json();
+    if (res.ok) return { ok: true, json: await res.json() };
+    return { ok: false, status: res.status, retryAfter: res.headers.get('retry-after') };
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function fetchJson(url) {
+  let last = null;
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+    let result;
+    try {
+      result = await attemptJson(url);
+    } catch (err) {
+      // 네트워크 오류/타임아웃 — 재시도 대상
+      last = err;
+      if (attempt === MAX_ATTEMPTS) throw err;
+      await sleep(jitterBackoff(attempt));
+      continue;
+    }
+    if (result.ok) return result.json;
+
+    last = new Error(describe(url, result.status));
+    if (!RETRYABLE.has(result.status) || attempt === MAX_ATTEMPTS) throw last;
+    const wait = waitFor(result.retryAfter, attempt);
+    console.warn(`[sources] ${last.message} — ${wait}ms 후 재시도 (${attempt}/${MAX_ATTEMPTS - 1})`);
+    await sleep(wait);
+  }
+  throw last;
 }
 
 // 소스별 개별 래핑: 하나가 실패해도 나머지 리포트는 정상 생성된다.

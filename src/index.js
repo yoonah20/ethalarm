@@ -6,20 +6,39 @@ import cron from 'node-cron';
 import { config } from './config.js';
 import { fetchAllSources } from './sources.js';
 import { buildReport, computePortfolio, toSnapshot } from './triggers.js';
-import { lastSnapshot, loadHistory, appendSnapshot } from './store.js';
+import {
+  lastSnapshot,
+  loadHistory,
+  appendSnapshot,
+  loadLastPrices,
+  saveLastPrices,
+} from './store.js';
 import { loadHoldings, parseHoldings, saveHoldings } from './holdings.js';
 import { composeMessage, sendNotifications } from './notify.js';
 import { renderDashboard } from './dashboard.js';
 
-const CACHE_TTL_MS = 3 * 60 * 1000; // CoinGecko 무료 티어 레이트리밋 보호
+// CoinGecko 무료 티어 레이트리밋 보호. 짧게 잡으면 대시보드를 새로고침할 때마다
+// 외부 호출이 나가 429를 자초한다.
+const CACHE_TTL_MS = 10 * 60 * 1000;
+
+// cron이 시세를 못 받았을 때 다시 시도하는 간격. 하루 한 번뿐인 체크라
+// 429 한 번에 그날 알림을 통째로 놓치면 안 된다.
+const CHECK_RETRY_DELAYS_MS = [60_000, 5 * 60_000, 15 * 60_000];
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 let cache = null; // { report, fetchedAt }
 let inFlight = null; // 동시 요청이 외부 API를 중복 호출하지 않게 잠근다
 
 async function generateReport() {
-  const [prev, holdings] = await Promise.all([lastSnapshot(), loadHoldings()]);
+  const [prev, holdings, lastPrices] = await Promise.all([
+    lastSnapshot(),
+    loadHoldings(),
+    loadLastPrices(),
+  ]);
   const sources = await fetchAllSources();
-  return buildReport(sources, prev, new Date(), holdings);
+  if (sources.prices?.ok) await saveLastPrices(sources.prices.data);
+  return buildReport(sources, prev, new Date(), holdings, lastPrices);
 }
 
 function getReport({ force = false } = {}) {
@@ -43,8 +62,11 @@ async function runCheck(reason) {
   const prev = await lastSnapshot();
   const report = await getReport({ force: true });
 
-  if (!report.zone) {
-    console.log(`[check:${reason}] 가격 소스 실패 — 존 판정 불가. 기록/알림 건너뜀.`);
+  // 마지막 성공 시세로 화면은 채우지만, 기록과 발송은 신선한 시세로만 한다.
+  // 오래된 값으로 트리거가 울리거나 존 유지로 오판하면 안 된다.
+  if (!report.zone || report.pricesStale) {
+    const why = report.pricesStale ? '시세가 오래됨(폴백 표시 중)' : '가격 소스 실패';
+    console.log(`[check:${reason}] ${why} — 존 판정 보류. 기록/알림 건너뜀.`);
     return report;
   }
 
@@ -62,6 +84,21 @@ async function runCheck(reason) {
 
   await appendSnapshot(toSnapshot(report));
   return report;
+}
+
+// cron 전용. 시세를 못 받으면 간격을 늘려가며 다시 시도한다.
+async function runCheckWithRetry(reason) {
+  for (let attempt = 0; ; attempt += 1) {
+    const report = await runCheck(reason);
+    if (report.zone && !report.pricesStale) return report;
+    if (attempt >= CHECK_RETRY_DELAYS_MS.length) {
+      console.error(`[check:${reason}] 재시도 모두 실패 — 오늘 체크를 건너뜁니다.`);
+      return report;
+    }
+    const wait = CHECK_RETRY_DELAYS_MS[attempt];
+    console.log(`[check:${reason}] ${wait / 1000}초 후 재시도 (${attempt + 1}/${CHECK_RETRY_DELAYS_MS.length})`);
+    await sleep(wait);
+  }
 }
 
 // ── --once: 한 번만 돌고 종료 (로컬 테스트용) ───────────────────
@@ -155,7 +192,7 @@ app.listen(config.port, () => {
 });
 
 cron.schedule(config.cronSchedule, () => {
-  runCheck('cron').catch((err) => console.error('[cron] 체크 실패:', err));
+  runCheckWithRetry('cron').catch((err) => console.error('[cron] 체크 실패:', err));
 }, { timezone: config.tz });
 console.log(`[cron] "${config.cronSchedule}" (${config.tz}) 등록됨`);
 

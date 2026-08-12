@@ -94,14 +94,33 @@ export function taxDday(now = new Date()) {
   return Math.ceil((deadline.getTime() - now.getTime()) / msPerDay);
 }
 
+// 마지막 성공 시세를 화면에 쓸 수 있는 최대 나이. 이보다 오래되면 없는 것으로 친다.
+export const MAX_STALE_PRICE_MS = 6 * 60 * 60 * 1000;
+
 export function buildReport(
   sources,
   prevSnapshot = null,
   now = new Date(),
   holdings = config.holdings,
+  fallbackPrices = null,
 ) {
   const { prices } = sources;
-  const ratio = prices?.ok ? prices.data.ethBtcRatio : null;
+
+  // 시세를 못 받으면 마지막 성공 값으로 화면을 채운다. 단 stale 표시를 달고,
+  // runCheck는 이 값으로 기록/발송하지 않는다.
+  let priceData = prices?.ok ? prices.data : null;
+  let pricesStale = false;
+  let pricesAt = null;
+  if (!priceData && fallbackPrices?.data) {
+    const ageMs = now.getTime() - Date.parse(fallbackPrices.at);
+    if (Number.isFinite(ageMs) && ageMs >= 0 && ageMs <= MAX_STALE_PRICE_MS) {
+      priceData = fallbackPrices.data;
+      pricesStale = true;
+      pricesAt = fallbackPrices.at;
+    }
+  }
+
+  const ratio = priceData?.ethBtcRatio ?? null;
   const zone = classifyZone(ratio);
   const failures = Object.entries(sources)
     .filter(([, s]) => !s?.ok)
@@ -114,12 +133,15 @@ export function buildReport(
     zoneMeta: zone ? ZONE_META[zone] : null,
     prevZone: prevSnapshot?.zone ?? null,
     zones: config.zones,
-    prices: prices?.ok ? prices.data : null,
+    prices: priceData,
+    pricesStale,
+    pricesAt,
+    pricesAgeMs: pricesAt ? now.getTime() - Date.parse(pricesAt) : null,
     fees: sources.fees?.ok ? sources.fees.data : null,
     stables: sources.stables?.ok ? sources.stables.data : null,
     fundamentals: assessFundamentals(sources, prevSnapshot),
     holdings,
-    portfolio: computePortfolio(prices, holdings),
+    portfolio: computePortfolio(priceData ? { ok: true, data: priceData } : { ok: false }, holdings),
     taxDday: taxDday(now),
     taxDeadline: config.taxDeadline,
     failures,
