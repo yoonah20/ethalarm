@@ -6,6 +6,7 @@
 import { config, ZONE_META, ZONE_ORDER } from './config.js';
 import {
   DEFINITIONS,
+  TREND_PCT_THRESHOLD,
   boundaryCopy,
   durationCopy,
   fundamentalsCopy,
@@ -200,16 +201,26 @@ function trendSeries(report, history) {
 
 const noteHtml = (text) => (text ? `<p class="strip-note">${esc(text)}</p>` : '');
 
+// 색 기준은 문구 기준(±3%)과 같아야 한다. 부호만 보고 칠하면 -0.1%/+0.1% 같은
+// 노이즈에도 카드가 초록↔빨강으로 뒤집혀, 평소 조용해야 할 화면이 매번 경고색이
+// 된다. 그러면 알림을 매일 보내는 것과 같은 효과가 나서 정작 진짜 하락이 찍힌 날
+// 눈에 안 들어온다. 방향이 없으면 색을 입히지 않는다.
+function trendColor(changePct) {
+  if (changePct > TREND_PCT_THRESHOLD) return PALETTE.sage;
+  if (changePct < -TREND_PCT_THRESHOLD) return PALETTE.oxblood;
+  return null;
+}
+
 // 1. 30일 추세 — 비율 히스토리 스파크라인 + 시작값 대비 변화율
 function renderTrendCard(series) {
   if (!series) return fallbackCard('30D Trend', '기록 축적 중');
   const { points, first, last, changePct } = series;
-  const color =
-    changePct > 0 ? PALETTE.sage : changePct < 0 ? PALETTE.oxblood : PALETTE.silkDim;
-  return `<div class="strip" style="--edge:${color}">
+  const color = trendColor(changePct);
+  const line = color ?? PALETTE.silkDim;
+  return `<div class="strip" style="--edge:${line}">
         <div class="strip-label legend">30D Trend</div>
-        <div class="strip-value mono" style="color:${color}">${fmt.pp2(changePct)}</div>
-        ${sparklineSvg(points, color)}
+        <div class="strip-value mono"${color ? ` style="color:${color}"` : ''}>${fmt.pp2(changePct)}</div>
+        ${sparklineSvg(points, line)}
         <div class="strip-sub">${first.toFixed(5)} → ${last.toFixed(5)} · 표본 ${points.length}건</div>
         ${noteHtml(trendCopy(changePct))}
       </div>`;
