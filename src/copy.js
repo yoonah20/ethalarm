@@ -70,14 +70,45 @@ export function durationCopy(days) {
   return null;
 }
 
-// [펀더멘털 판정] 개선/중립/악화 세 상태가 각각 다른 함의를 갖는다.
-// 같은 비율이라도 펀더멘털이 어디로 가는지에 따라 팔 자리와 살 자리가 갈린다.
-export function fundamentalsCopy(verdict) {
-  if (verdict === '개선') {
-    return '비율이 어디에 있든 체인 활동은 회복 쪽입니다. 하락이 나와도 구조적 이탈보다 매크로발 노이즈일 가능성이 큽니다.';
-  }
+// [펀더멘털 판정] 이 서비스의 핵심 분기다.
+//
+// 판정 단어만으로 문장을 만들면 안 된다. "비율이 무너질 때 펀더멘털도 같이
+// 무너지면 구조적 신호, 펀더멘털은 버티는데 비율만 빠지면 매크로발 노이즈"가
+// 원래 취지이므로, 비율이 실제로 어느 방향인지 확인하지 않은 채
+// "비율과 펀더멘털이 같이 나빠지고 있다"고 단정하면 정반대 오독을 만든다.
+// 그래서 펀더멘털 판정 × 비율 추세 조합으로 갈린다.
+//
+// changePct가 null이면(기록 부족) 비율에 대해서는 아무것도 단정하지 않는다.
+export function fundamentalsCopy(verdict, changePct = null) {
+  const known = changePct != null && Number.isFinite(changePct);
+  const falling = known && changePct < -TREND_PCT_THRESHOLD;
+  const rising = known && changePct > TREND_PCT_THRESHOLD;
+
   if (verdict === '악화') {
-    return '비율과 펀더멘털이 같은 방향으로 나빠지고 있습니다. 구조적 이탈 신호에 무게가 실리는 조합입니다.';
+    if (falling) {
+      return '비율과 펀더멘털이 같이 무너지고 있습니다. 구조적 이탈 신호에 무게가 실리는 조합입니다.';
+    }
+    if (rising) {
+      return '비율은 오르는데 펀더멘털은 빠지고 있습니다. 반등의 근거가 약하니 되돌림을 염두에 두세요.';
+    }
+    if (known) {
+      return '펀더멘털이 먼저 빠지고 있습니다. 비율은 아직 버티는 중이라 선행 신호일 수 있으니 경계까지 거리를 같이 보세요.';
+    }
+    return '체인 활동이 나빠지는 쪽입니다. 비율 추세가 쌓이면 구조적 이탈인지 판단할 수 있습니다.';
+  }
+
+  if (verdict === '개선') {
+    if (falling) {
+      return '비율은 빠지는데 펀더멘털은 버티고 있습니다. 구조적 이탈보다 매크로발 노이즈일 가능성이 큽니다.';
+    }
+    if (rising) {
+      return '비율과 펀더멘털이 같이 회복 쪽입니다. 논지가 살아나는 조합입니다.';
+    }
+    return '체인 활동은 회복 쪽입니다. 하락이 나와도 구조적 이탈보다 매크로발 노이즈일 가능성이 큽니다.';
+  }
+
+  if (falling) {
+    return '비율은 빠지는데 펀더멘털은 어느 쪽도 아닙니다. 지금은 성격을 가릴 근거가 없으니 경계까지 거리를 기준으로 보세요.';
   }
   return '펀더멘털은 어느 쪽도 아닙니다. 비율 움직임만으로는 구조적 신호인지 판단할 근거가 부족합니다.';
 }

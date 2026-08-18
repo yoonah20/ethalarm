@@ -277,8 +277,7 @@ function renderDurationCard(report, history) {
       </div>`;
 }
 
-function renderSummary(report, history) {
-  const series = trendSeries(report, history);
+function renderSummary(report, history, series) {
   return `<section aria-label="요약 스트립">
       <div class="strips">
         ${renderTrendCard(series)}
@@ -413,7 +412,7 @@ function renderStrips(report) {
     </section>`;
 }
 
-function renderVerdict(report) {
+function renderVerdict(report, series) {
   const f = report.fundamentals;
   const color = f.score > 0 ? PALETTE.sage : f.score < 0 ? PALETTE.oxblood : PALETTE.silkDim;
   const sign = f.score > 0 ? `+${f.score}` : `${f.score}`;
@@ -422,7 +421,7 @@ function renderVerdict(report) {
       <h2 class="legend section-title">Fundamental Verdict</h2>
       <div class="verdict-word">${esc(f.verdict)} <span class="mono verdict-score">score ${sign}</span></div>
       <ul class="reasons">${items || '<li>판정에 사용할 수 있는 데이터가 없습니다.</li>'}</ul>
-      ${noteHtml(fundamentalsCopy(f.verdict))}
+      ${noteHtml(fundamentalsCopy(f.verdict, series?.changePct ?? null))}
     </section>`;
 }
 
@@ -571,6 +570,9 @@ function renderLinks() {
 }
 
 export function renderDashboard(report, history = [], { notice } = {}) {
+  // 추세는 요약 스트립과 펀더멘털 해설이 같이 쓴다. 펀더멘털 문장이 비율 방향을
+  // 확인하지 않고 단정하면 "구조적 이탈"과 "매크로발 노이즈"를 뒤집어 읽게 된다.
+  const series = trendSeries(report, history);
   return `<!doctype html>
 <html lang="ko">
 <head>
@@ -816,13 +818,13 @@ tfoot td { border-bottom: none; border-top: 1px solid #4B4137; font-weight: 600;
     <div class="legend">Ratio Rebalancing Monitor · Model EB-2026</div>
   </header>
   ${renderFailures(report)}
-  ${renderSummary(report, history)}
+  ${renderSummary(report, history, series)}
   <section class="meter-row" aria-label="VU 미터와 존 판정">
     <div class="vu-wrap">${renderVuMeter(report)}</div>
     ${renderReadout(report)}
   </section>
   ${renderStrips(report)}
-  ${renderVerdict(report)}
+  ${renderVerdict(report, series)}
   ${renderExplainLayers(report)}
   <section class="grid2" aria-label="포트폴리오와 비과세 창구">
     ${renderPortfolio(report, notice)}
