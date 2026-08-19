@@ -87,6 +87,21 @@ export function computePortfolio(prices, holdings = config.holdings) {
   return { rows, totalUsd, totalKrw };
 }
 
+// USD/KRW는 CoinGecko 응답에서 유도한다 (vs_currencies에 usd와 krw가 같이 온다).
+// 환율 API를 따로 붙이면 실패 지점과 레이트리밋만 늘어난다.
+// 표시 전용이다 — 존 판정과 알림에는 절대 들어가지 않는다. ETH/BTC는 코인 대
+// 코인 비율이라 원화가 어떻게 움직이든 트리거와 무관하다.
+export function deriveUsdKrw(priceData) {
+  if (!priceData) return null;
+  for (const asset of ['BTC', 'ETH', 'AAVE', 'TAO']) {
+    const p = priceData[asset];
+    if (p && typeof p.usd === 'number' && typeof p.krw === 'number' && p.usd > 0) {
+      return p.krw / p.usd;
+    }
+  }
+  return null;
+}
+
 export function taxDday(now = new Date()) {
   const deadline = new Date(`${config.taxDeadline}T00:00:00`);
   if (Number.isNaN(deadline.getTime())) return null;
@@ -141,6 +156,7 @@ export function buildReport(
     stables: sources.stables?.ok ? sources.stables.data : null,
     fundamentals: assessFundamentals(sources, prevSnapshot),
     holdings,
+    usdKrw: deriveUsdKrw(priceData),
     portfolio: computePortfolio(priceData ? { ok: true, data: priceData } : { ok: false }, holdings),
     taxDday: taxDday(now),
     taxDeadline: config.taxDeadline,
@@ -156,6 +172,16 @@ export function toSnapshot(report) {
     zone: report.zone,
     btcUsd: report.prices?.BTC?.usd ?? null,
     ethUsd: report.prices?.ETH?.usd ?? null,
+    // 원화 평가액 변화를 코인분/환율분으로 나누려면 자산별 USD 시세와 환율이
+    // 같은 시점에 필요하다. 보유 수량은 바뀔 수 있으므로 저장하지 않는다.
+    usd: report.prices
+      ? Object.fromEntries(
+          ['BTC', 'ETH', 'AAVE', 'TAO']
+            .map((a) => [a, report.prices[a]?.usd ?? null])
+            .filter(([, v]) => typeof v === 'number'),
+        )
+      : null,
+    usdKrw: report.usdKrw ?? null,
     feeSharePct24h: report.fees?.ethSharePct24h ?? null,
     stableEthSharePct: report.stables?.ethSharePct ?? null,
     verdict: report.fundamentals?.verdict ?? null,

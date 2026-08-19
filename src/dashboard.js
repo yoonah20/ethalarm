@@ -10,6 +10,7 @@ import {
   boundaryCopy,
   durationCopy,
   fundamentalsCopy,
+  fxCopy,
   trendCopy,
   triggerChecklist,
 } from './copy.js';
@@ -464,6 +465,60 @@ function renderExplainLayers(report) {
     </section>`;
 }
 
+// 원화 평가액 변화를 코인분과 환율분으로 나눈다.
+// 보유 수량을 중간에 바꿔도 비교가 흔들리지 않도록, 과거 시점도 현재 수량으로
+// 평가한다 (수량 변화가 "코인이 올랐다"로 둔갑하면 안 된다).
+function fxBreakdown(report, history) {
+  const fxNow = report.usdKrw;
+  const holdings = report.holdings;
+  if (!fxNow || !report.prices || !holdings) return null;
+
+  const cutoff = Date.now() - 30 * 86_400_000;
+  const assets = Object.keys(holdings);
+  const past = history.find(
+    (h) =>
+      Date.parse(h.at) >= cutoff &&
+      typeof h.usdKrw === 'number' &&
+      h.usdKrw > 0 &&
+      h.usd &&
+      assets.every((a) => typeof h.usd[a] === 'number'),
+  );
+  if (!past) return null;
+
+  const valueOf = (usdByAsset) =>
+    assets.reduce((acc, a) => acc + holdings[a] * (usdByAsset[a] ?? 0), 0);
+  const usdThen = valueOf(past.usd);
+  const usdNow = valueOf(
+    Object.fromEntries(assets.map((a) => [a, report.prices[a]?.usd ?? 0])),
+  );
+  if (!(usdThen > 0) || !(usdNow > 0)) return null;
+
+  const coinPct = (usdNow / usdThen - 1) * 100;
+  const fxPct = (fxNow / past.usdKrw - 1) * 100;
+  return {
+    days: Math.max(1, Math.round((Date.now() - Date.parse(past.at)) / 86_400_000)),
+    coinPct,
+    fxPct,
+    // 원화 평가액은 두 변화가 곱해진 결과다 (단순 합이 아니다)
+    krwPct: ((1 + coinPct / 100) * (1 + fxPct / 100) - 1) * 100,
+  };
+}
+
+function renderFxRow(report, history) {
+  if (!report.usdKrw) return '';
+  const rate = `<span class="mono">${Math.round(report.usdKrw).toLocaleString('en-US')}원</span> / USD`;
+  const b = fxBreakdown(report, history);
+  if (!b) {
+    return `<div class="fx-row">USD/KRW ${rate}<span class="fx-pending">기여분 분해는 기록 축적 중</span></div>`;
+  }
+  const sign = (n) => `${n >= 0 ? '+' : ''}${n.toFixed(1)}%`;
+  return `<div class="fx-row">USD/KRW ${rate}
+        <span class="fx-split">최근 ${b.days}일 원화 <strong>${sign(b.krwPct)}</strong>
+          — 코인 <span class="mono">${sign(b.coinPct)}</span> · 환율 <span class="mono">${sign(b.fxPct)}</span></span>
+      </div>
+      ${noteHtml(fxCopy(b))}`;
+}
+
 const NOTICE = {
   1: ['ok', '수량을 저장했습니다.'],
   invalid: ['bad', '수량이 올바르지 않아 저장하지 않았습니다. 0 이상의 숫자를 넣어주세요.'],
@@ -472,7 +527,7 @@ const NOTICE = {
 
 // 수량은 폼으로 직접 고칠 수 있다. 값은 DATA_DIR/holdings.json에 저장되고
 // 환경변수 HOLD_* 는 파일이 없을 때의 기본값으로만 쓰인다.
-function renderPortfolio(report, notice) {
+function renderPortfolio(report, notice, history = []) {
   const p = report.portfolio;
   const holdings = report.holdings ?? {};
   const note = NOTICE[notice];
@@ -539,6 +594,7 @@ function renderPortfolio(report, notice) {
         </table></div>
         ${renderEditControls()}
       </form>
+      ${renderFxRow(report, history)}
     </div>`;
 }
 
@@ -799,6 +855,14 @@ tfoot td { border-bottom: none; border-top: 1px solid #4B4137; font-weight: 600;
   margin: 0 0 12px; padding: 8px 12px; border-radius: 4px;
   font-size: 13px; border-left: 3px solid;
 }
+.fx-row {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px;
+  margin-top: 12px; padding-top: 12px; border-top: 1px solid #4B4137;
+  font-size: 13px; color: var(--silk-dim);
+}
+.fx-row strong { color: var(--silk); font-weight: 600; }
+.fx-split { flex: 1 1 260px; }
+.fx-pending { color: var(--silk-dim); opacity: .75; }
 .save-notice.ok { border-color: var(--sage); color: var(--sage); background: rgba(124,150,112,.1); }
 .save-notice.bad { border-color: var(--oxblood); color: var(--amber); background: rgba(168,65,44,.12); }
 .dday { text-align: center; display: flex; flex-direction: column; justify-content: center; }
@@ -838,7 +902,7 @@ tfoot td { border-bottom: none; border-top: 1px solid #4B4137; font-weight: 600;
   ${renderVerdict(report, series)}
   ${renderExplainLayers(report)}
   <section class="grid2" aria-label="포트폴리오와 비과세 창구">
-    ${renderPortfolio(report, notice)}
+    ${renderPortfolio(report, notice, history)}
     ${renderDday(report)}
   </section>
   ${renderLinks()}
