@@ -884,6 +884,20 @@ tfoot td { border-bottom: none; border-top: 1px solid #4B4137; font-weight: 600;
   .faceplate { padding: 20px 18px 24px; }
   .brand { font-size: 22px; letter-spacing: .24em; }
 }
+/* 좁은 화면에서 포트폴리오 표가 뷰포트를 넘어 잘리지 않도록 조인다.
+   표는 여전히 .table-wrap 안에서 가로 스크롤되지만(overflow-x:auto),
+   기본 폭 안에 다 들어오게 해서 "짤림"을 없앤다. */
+@media (max-width: 560px) {
+  body { padding: 20px 10px 44px; }
+  .faceplate { padding: 18px 12px 22px; }
+  .card { padding: 14px 12px; }
+  .brand-row { flex-wrap: wrap; gap: 6px; }
+  table { font-size: 13px; }
+  th { padding: 6px 5px; font-size: 11px; letter-spacing: .06em; }
+  td { padding: 6px 5px; }
+  .qty { width: 68px; padding: 5px 6px; }
+  .qty.token { width: 100%; }
+}
 </style>
 </head>
 <body>
