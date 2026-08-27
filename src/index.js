@@ -187,14 +187,36 @@ app.get('/healthz', (_req, res) => {
   res.json({ ok: true, uptime: process.uptime() });
 });
 
-app.listen(config.port, () => {
+const server = app.listen(config.port, () => {
   console.log(`[server] http://localhost:${config.port} (tz=${config.tz})`);
 });
 
-cron.schedule(config.cronSchedule, () => {
+const cronTask = cron.schedule(config.cronSchedule, () => {
   runCheckWithRetry('cron').catch((err) => console.error('[cron] 체크 실패:', err));
 }, { timezone: config.tz });
 console.log(`[cron] "${config.cronSchedule}" (${config.tz}) 등록됨`);
+
+// 재배포 시 Railway는 기존 컨테이너에 SIGTERM을 보낸다. 핸들러가 없으면 Node가
+// 종료 코드 143(비정상)으로 죽어 배포가 "crashed"로 잡힌다. 정상 종료(exit 0)로
+// 마무리해 재배포마다 크래시 알람이 뜨지 않게 한다.
+let shuttingDown = false;
+function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`[server] ${signal} 수신 — 정상 종료합니다.`);
+  cronTask.stop();
+  server.close(() => process.exit(0));
+  // 열린 커넥션이 남아 close 콜백이 지연돼도 배포가 막히지 않도록 상한을 둔다.
+  setTimeout(() => process.exit(0), 5000).unref();
+}
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
+
+// 외부 API 일시 오류 같은 처리되지 않은 거부가 프로세스를 통째로 죽이지 않게 한다.
+// 이 서비스의 철학과 같다 — 소스 하나가 실패해도 서비스는 살아 있어야 한다.
+process.on('unhandledRejection', (reason) => {
+  console.error('[process] 처리되지 않은 거부:', reason);
+});
 
 // 부팅 시 캐시 예열 — 알림/기록 없이 리포트만 준비해 둔다.
 getReport().catch((err) => console.error('[warmup] 실패:', err));
